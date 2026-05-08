@@ -1,0 +1,83 @@
+# Splunk Threat Hunting Queries (SPL)
+# Author: Arnav M Pujari | MITRE ATT&CK Mapped
+
+## T1110 — Brute Force Detection
+index=security_events (EventCode=4625 OR "Failed password")
+| bin _time span=5m
+| stats count by _time, src_ip, user
+| where count > 5
+| sort - count
+
+## T1110.003 — Password Spray (Many users, one IP)
+index=security_events EventCode=4625
+| stats dc(user) as unique_users, count as attempts by src_ip
+| where unique_users > 10 AND attempts > 20
+
+## T1110.004 — Credential Stuffing (BF then success)
+index=security_events EventCode=4625
+| stats count as failures by src_ip, user
+| where failures >= 5
+| join src_ip [search index=security_events EventCode=4624 | stats count as successes by src_ip]
+| where successes > 0
+
+## T1021.001 — RDP Lateral Movement
+index=security_events EventCode=4624 LogonType=10
+| stats count by src_ip, dest_host, user
+| sort - count
+
+## T1136.001 — New Admin Account
+index=security_events EventCode=4720
+| table _time, src_user, user, dest_host
+
+## T1098 — User Added to Privileged Group
+index=security_events EventCode=4732
+| search Group_Name IN ("Administrators","Domain Admins","Remote Desktop Users")
+| table _time, src_user, Member_Name, Group_Name
+
+## T1053.005 — Scheduled Task Created
+index=security_events EventCode=4698
+| table _time, src_user, Task_Name, dest_host
+
+## T1547.001 — Registry Run Key Persistence
+index=security_events EventCode=4657
+| search ObjectName="*\\CurrentVersion\\Run*"
+| table _time, src_user, ObjectName, NewValue
+
+## T1059.001 — Encoded PowerShell
+index=security_events EventCode=4688
+| search CommandLine="*-enc*" OR CommandLine="*-EncodedCommand*" OR CommandLine="*FromBase64String*"
+| table _time, src_user, CommandLine, dest_host
+
+## T1059 — Suspicious Process from Temp
+index=security_events EventCode=4688
+| search New_Process_Name="*\\Temp\\*" OR New_Process_Name="*\\AppData\\*"
+| table _time, src_user, New_Process_Name, ParentProcessName
+
+## T1048 — Large Data Exfiltration
+index=security_events sourcetype=firewall action=allowed
+| stats sum(bytes_out) as total by src_ip, dest_ip
+| where total > 100000000
+| eval total_MB=round(total/1024/1024,2)
+| sort - total_MB
+
+## T1071.004 — DNS Tunneling
+index=security_events sourcetype=dns
+| stats count, dc(query) as unique_queries by src_ip, domain
+| where unique_queries > 100
+
+## T1046 — Port Scan
+index=security_events sourcetype=firewall
+| stats dc(dest_port) as ports_scanned by src_ip, dest_ip
+| where ports_scanned > 20
+
+## MITRE ATT&CK Coverage Summary
+index=security_events
+| eval technique=case(
+    EventCode=4625, "T1110 - Brute Force",
+    EventCode=4720, "T1136 - Create Account",
+    EventCode=4698, "T1053 - Scheduled Task",
+    EventCode=4688, "T1059 - Execution",
+    1=1, "Other"
+  )
+| stats count by technique
+| sort - count
